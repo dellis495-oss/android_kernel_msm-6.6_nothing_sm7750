@@ -54,6 +54,7 @@
 
 	vddio-supply = <&L8B>;
 	vci-supply = <&L19B>;
+	dvdd_en-supply = <&dvdd_en>;
 	/*vdd-supply = <&L1G>;*/
 };
 
