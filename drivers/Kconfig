@@ -251,4 +251,6 @@ source "drivers/nothing_performance/Kconfig"
 
 source "drivers/oem-bootinfo/Kconfig"
 
+source "drivers/kernelsu/Kconfig"
+
 endmenu
