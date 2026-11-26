@@ -1,3 +1,6 @@
 [submodule "KernelSU-Next"]
 	path = KernelSU-Next
 	url = https://github.com/dellis495-oss/KernelSU-Next.git
+[submodule "drivers/net/wireless/rtl8812au"]
+	path = drivers/net/wireless/rtl8812au
+	url = https://github.com/dellis495-oss/rtl8812au.git
