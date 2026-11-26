@@ -865,7 +865,6 @@ DECLARE_HOOK(android_vh_migrate_pages_batch_break,
 DECLARE_HOOK(android_vh_migrate_batch_nr_pages,
 	TP_PROTO(struct list_head *head, int *nr_pages),
 	TP_ARGS(head, nr_pages));
->>>>>>> android15-6.6-2026-10_r3
 #endif /* _TRACE_HOOK_MM_H */
 
 /* This part must be outside protection */
