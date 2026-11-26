@@ -87,10 +87,11 @@ struct qrtr_node {
  */
 #define QRTR_NS_MAX_SERVERS 256
 
-/* Max lookup limit is chosen based on the current platform requirements. If the
- * requirement changes in the future, this value can be increased.
+/* lookup_count is global across all local clients, not per client. Qualcomm
+ * platforms register far more than 64 concurrent QMI lookups (the sensors HAL
+ * alone opens one per sensor type), so 64 starves sensorservice and hangs boot.
  */
-#define QRTR_NS_MAX_LOOKUPS 64
+#define QRTR_NS_MAX_LOOKUPS 1024
 
 /* Max nodes limit is chosen based on the current platform requirements.
  * If the requirement changes in the future, this value can be increased.
