@@ -16,14 +16,18 @@ endif
 endif
 
 #MSM - Vendor SI
-ifeq ($(filter $(CONFIG_ARCH_WAIPIO) $(CONFIG_ARCH_KALAMA) $(CONFIG_ARCH_PINEAPPLE) $(CONFIG_ARCH_CLIFFS) $(CONFIG_ARCH_PARROT), y),y)
-DATAIPADRVTOP = $(srctree)/../../vendor/qcom/opensource/dataipa/drivers/platform/msm
-LINUXINCLUDE    += -include $(srctree)/../../vendor/qcom/opensource/dataipa/config/dataipa_vendor.h
-include $(srctree)/../../vendor/qcom/opensource/dataipa/config/dataipa_GKI.conf
+ifeq ($(filter $(CONFIG_ARCH_WAIPIO) $(CONFIG_ARCH_KALAMA) $(CONFIG_ARCH_PINEAPPLE) $(CONFIG_ARCH_SUN) $(CONFIG_ARCH_CLIFFS) $(CONFIG_ARCH_PARROT), y),y)
+DATAIPADRVTOP = $(srctree)/vendor/qcom/opensource/dataipa/drivers/platform/msm
+LINUXINCLUDE    += -include $(srctree)/vendor/qcom/opensource/dataipa/config/dataipa_vendor.h
+include $(srctree)/vendor/qcom/opensource/dataipa/config/dataipa_GKI.conf
 ifeq ($(CONFIG_LOCALVERSION), "-gki-consolidate")
-include $(srctree)/../../vendor/qcom/opensource/dataipa/config/dataipa_GKI_consolidate.conf
-LINUXINCLUDE    += -include $(srctree)/../../vendor/qcom/opensource/dataipa/config/dataipa_debug.h
+include $(srctree)/vendor/qcom/opensource/dataipa/config/dataipa_GKI_consolidate.conf
+LINUXINCLUDE    += -include $(srctree)/vendor/qcom/opensource/dataipa/config/dataipa_debug.h
 endif
+LINUXINCLUDE    += -DRNDIS_TRACE_INCLUDE_PATH=$(DATAIPADRVTOP)/ipa/ipa_clients
+LINUXINCLUDE    += -DIPA_TRACE_INCLUDE_PATH=$(DATAIPADRVTOP)/ipa/ipa_v3
+LINUXINCLUDE    += -DGSI_TRACE_INCLUDE_PATH=$(DATAIPADRVTOP)/gsi
+LINUXINCLUDE    += -I$(srctree)/vendor/qcom/opensource/datarmnet-ext/mem
 endif
 
 ifeq ($(filter $(CONFIG_ARCH_KHAJE) $(CONFIG_ARCH_BLAIR) $(CONFIG_ARCH_HOLI) $(CONFIG_ARCH_MONACO), y), y)

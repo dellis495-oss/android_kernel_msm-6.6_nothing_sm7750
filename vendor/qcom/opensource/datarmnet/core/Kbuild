@@ -1,6 +1,10 @@
 ifneq (, $(filter y, $(CONFIG_ARCH_PINEAPPLE) $(CONFIG_ARCH_SUN) $(CONFIG_ARCH_PARROT) $(CONFIG_ARCH_MONACO)))
-ccflags-y	+= -DRMNET_LA_PLATFORM
+ccflags-y	+= -DRMNET_LA_PLATFORM -DCONFIG_RMNET_LA_PLATFORM
 endif
+ccflags-y	+= -DRMNET_TRACE_INCLUDE_PATH=$(srctree)/$(src)
+ccflags-y	+= -I$(srctree)/vendor/qcom/opensource/dataipa/drivers/platform/msm/include
+ccflags-y	+= -I$(srctree)/vendor/qcom/opensource/dataipa/drivers/platform/msm/include/uapi
+ccflags-y	+= -I$(srctree)/vendor/qcom/opensource/datarmnet-ext/mem
 
 obj-m += rmnet_core.o
 

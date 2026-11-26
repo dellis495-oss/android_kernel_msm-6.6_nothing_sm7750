@@ -220,7 +220,7 @@
 /*
  * auto upgrade
  */
-#define FTS_AUTO_UPGRADE_EN                     1
+#define FTS_AUTO_UPGRADE_EN                     0  /* FroggerPro: only a placeholder fw_sample.i is present; never auto-flash the TP */
 
 /*
  * auto upgrade for lcd cfg

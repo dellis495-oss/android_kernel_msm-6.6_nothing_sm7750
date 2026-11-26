@@ -1,4 +1,5 @@
 obj-m += rmnet_aps.o
+RMNET_CORE_INC_DIR ?= $(srctree)/vendor/qcom/opensource/datarmnet/core
 ccflags-y := -I$(RMNET_CORE_INC_DIR) \
              $(call cc-option,-Wno-misleading-indentation)
 rmnet_aps-y := \

@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0
+obj-m += stm_nfc_i2c.o
+obj-m += stm_st54se_gpio.o

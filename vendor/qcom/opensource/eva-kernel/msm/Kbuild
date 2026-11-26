@@ -34,6 +34,17 @@ KBUILD_CPPFLAGS += -DCONFIG_EVA_PINEAPPLE=1 -DCVP_CONFIG_SYNX_V2=1
 ccflags-y += -DCONFIG_EVA_PINEAPPLE=1 -DCVP_CONFIG_SYNX_V2=1
 ccflags-y += -I$(EVA_ROOT)/../synx-kernel/msm/synx/ \
     -I$(EVA_ROOT)/../dsp-kernel/include/ \
+    -I$(EVA_ROOT)/../dsp-kernel/include/linux/ \
+    -I$(EVA_ROOT)/../synx-kernel/include/uapi/synx/media/
+endif
+
+ifeq ($(CONFIG_ARCH_SUN), y)
+$(info within KBUILD file CONFIG_ARCH_SUN = $(CONFIG_ARCH_SUN))
+KBUILD_CPPFLAGS += -DCONFIG_EVA_SUN=1
+ccflags-y += -DCONFIG_EVA_SUN=1 -Wno-format -Wno-array-bounds
+ccflags-y += -I$(EVA_ROOT)/../synx-kernel/msm/synx/ \
+    -I$(EVA_ROOT)/../dsp-kernel/include/ \
+    -I$(EVA_ROOT)/../dsp-kernel/include/linux/ \
     -I$(EVA_ROOT)/../synx-kernel/include/uapi/synx/media/
 endif
 
