@@ -25,7 +25,11 @@ endif
 ifeq (qca_cld3, $(WLAN_WEAR_CHIPSET))
 KBUILD_OPTIONS += MODNAME?=$(WLAN_WEAR_CHIPSET)_wlan
 else
-KBUILD_OPTIONS += MODNAME?=wlan
+KBUILD_OPTIONS += MODNAME?=qca_cld3_qca6750
+KBUILD_OPTIONS += WLAN_PROFILE?=sun_gki_qca6750
+# FroggerPro: QC's Android.mk derives this from WIFI_DRIVER_STATE_CTRL_PARAM (/dev/wlan);
+# without it the driver never creates /dev/wlan and the Wi-Fi HAL cannot start.
+KBUILD_OPTIONS += WLAN_CTRL_NAME?=wlan
 endif
 
 #By default build for CLD

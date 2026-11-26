@@ -134,21 +134,32 @@ ifeq ($(CONFIG_TOUCHSCREEN_SYNAPTICS_DSX), y)
 endif
 
 ifeq ($(CONFIG_TOUCH_FOCALTECH), y)
-	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_touch/focaltech_common.h
-	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_touch/focaltech_config.h
-	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_touch/focaltech_core.h
-	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_touch/focaltech_flash.h
+	# FroggerPro: Nothing's FocalTech V4.2 FT3683G SPI driver (from NothingOSS sm8735
+	# focaltech_tp; the stock module was built from touch-drivers/focaltech_ft3683g).
+	# The generic focaltech_touch driver cannot talk to this panel (probe -EIO).
+	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_ft3683g/focaltech_common.h
+	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_ft3683g/focaltech_config.h
+	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_ft3683g/focaltech_core.h
+	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_ft3683g/focaltech_flash.h
+	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_ft3683g/focaltech_test/focaltech_test.h
+	LINUX_INC += -include $(TOUCH_ROOT)/focaltech_ft3683g/focaltech_test/focaltech_test_ini.h
 
 	focaltech_fts-y := \
-		 ./focaltech_touch/focaltech_core.o \
-		 ./focaltech_touch/focaltech_ex_fun.o \
-		 ./focaltech_touch/focaltech_ex_mode.o \
-		 ./focaltech_touch/focaltech_gesture.o \
-		 ./focaltech_touch/focaltech_esdcheck.o \
-		 ./focaltech_touch/focaltech_point_report_check.o \
-		 ./focaltech_touch/focaltech_i2c.o \
-		 ./focaltech_touch/focaltech_flash.o \
-		 ./focaltech_touch/focaltech_flash/focaltech_upgrade_ft3518.o
+		 ./focaltech_ft3683g/focaltech_core.o \
+		 ./focaltech_ft3683g/focaltech_ex_fun.o \
+		 ./focaltech_ft3683g/focaltech_ex_mode.o \
+		 ./focaltech_ft3683g/focaltech_gesture.o \
+		 ./focaltech_ft3683g/focaltech_esdcheck.o \
+		 ./focaltech_ft3683g/focaltech_point_report_check.o \
+		 ./focaltech_ft3683g/focaltech_proximity.o \
+		 ./focaltech_ft3683g/focaltech_spi_v2.o \
+		 ./focaltech_ft3683g/focaltech_debug.o \
+		 ./focaltech_ft3683g/focaltech_hp.o \
+		 ./focaltech_ft3683g/focaltech_flash.o \
+		 ./focaltech_ft3683g/focaltech_flash/focaltech_upgrade_ft3683g.o \
+		 ./focaltech_ft3683g/focaltech_test/focaltech_test.o \
+		 ./focaltech_ft3683g/focaltech_test/focaltech_test_ini.o \
+		 ./focaltech_ft3683g/focaltech_test/supported_ic/focaltech_test_ft3683g.o
 
 	obj-$(CONFIG_MSM_TOUCH) += focaltech_fts.o
 endif
