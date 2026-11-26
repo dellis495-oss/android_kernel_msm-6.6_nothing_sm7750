@@ -377,8 +377,11 @@ endif
 
 DTC_FLAGS += $(DTC_FLAGS_$(basetarget))
 
-# Set -@ if the target is a base DTB that overlay is applied onto
+# Set -@ if the target is a base DTB that overlay is applied onto, or a DTBO
+# (Qualcomm techpack and board DTBOs merged via fdtoverlay/fdtoverlaymerge must
+# export __symbols__ so downstream board overlays resolve fixups cleanly in ABL).
 DTC_FLAGS += $(if $(filter $(patsubst $(obj)/%,%,$@), $(base-dtb-y)), -@)
+DTC_FLAGS += $(if $(filter %.dtbo, $@), -@)
 
 # Generate an assembly file to wrap the output of the device tree compiler
 quiet_cmd_wrap_S_dtb = WRAP    $@
