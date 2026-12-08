@@ -64,16 +64,35 @@ static const struct of_device_id virtual_of_match[] = {
 	{},
 };
 
+static struct thermal_zone_device *fallback_batt_tz;
+
 static int get_temp(struct thermal_zone_device *tz,
 					int *temp)
 {
 	struct virtual_temp *hst;
+	int val;
 
 	if (!temp || !tz)
 		return -EINVAL;
 
 	hst = tz->devdata;
-	*temp = virtual_temp[hst->id];
+	val = virtual_temp[hst->id];
+	if (val == 0) {
+		/* When stock sltntc daemon is not feeding virtual shell temps,
+		 * fall back to the real battery thermistor so NtChg gets a valid reading. */
+		if (!fallback_batt_tz) {
+			struct thermal_zone_device *btz = thermal_zone_get_zone_by_name("battery");
+			if (!IS_ERR(btz))
+				fallback_batt_tz = btz;
+		}
+		if (fallback_batt_tz && thermal_zone_get_temp(fallback_batt_tz, &val) == 0 && val > 0) {
+			*temp = val;
+			return 0;
+		}
+		*temp = 25000;
+		return 0;
+	}
+	*temp = val;
 	return 0;
 }
 
