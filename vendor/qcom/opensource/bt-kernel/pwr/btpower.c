@@ -772,6 +772,7 @@ static int bt_configure_gpios(int on)
 					__func__, bt_reset_gpio, rc);
 			return rc;
 		}
+		pwr_data->bt_gpio_sys_rst_requested = true;
 		if (bt_resetb_gpio  >=  0) {
 			rc = gpio_request(bt_resetb_gpio, "bt_resetb_gpio_n");
 			if (rc) {
@@ -779,6 +780,7 @@ static int bt_configure_gpios(int on)
 						__func__, bt_resetb_gpio, rc);
 				return rc;
 			}
+			pwr_data->bt_gpio_resetb_requested = true;
 		}
 
 		pr_info("BTON:Turn Bt OFF asserting BT_EN to low\n");
@@ -901,6 +903,7 @@ static int bt_configure_gpios(int on)
 			if  (rc)  {
 				pr_err("unable to request Debug Gpio\n");
 			}  else  {
+				pwr_data->bt_gpio_debug_requested = true;
 				rc = gpio_direction_output(bt_debug_gpio,  1);
 				if (rc)
 					pr_err("%s:Prob Set Debug-Gpio\n",
@@ -1029,14 +1032,23 @@ static int bt_regulators_pwr(int pwr_state)
 		}
 gpio_fail:
 		if (!get_fmd_mode()) {
-			if (pwr_data->bt_gpio_sys_rst > 0)
+			if (pwr_data->bt_gpio_sys_rst > 0 &&
+			    pwr_data->bt_gpio_sys_rst_requested) {
 				gpio_free(pwr_data->bt_gpio_sys_rst);
-			if (pwr_data->bt_gpio_debug  >  0)
+				pwr_data->bt_gpio_sys_rst_requested = false;
+			}
+			if (pwr_data->bt_gpio_debug > 0 &&
+			    pwr_data->bt_gpio_debug_requested) {
 				gpio_free(pwr_data->bt_gpio_debug);
+				pwr_data->bt_gpio_debug_requested = false;
+			}
 			if (pwr_data->bt_chip_clk)
 				bt_clk_disable(pwr_data->bt_chip_clk);
-			if (pwr_data->bt_gpio_resetb  >  0)
+			if (pwr_data->bt_gpio_resetb > 0 &&
+			    pwr_data->bt_gpio_resetb_requested) {
 				gpio_free(pwr_data->bt_gpio_resetb);
+				pwr_data->bt_gpio_resetb_requested = false;
+			}
 		}
 regulator_fail:
 		rc = handle_pwr_disable_req(BT_CORE,
@@ -1202,10 +1214,16 @@ static int platform_regulators_pwr(int pwr_state)
 		}
 gpio_failed:
 		if (!get_fmd_mode()) {
-			if (pwr_data->bt_gpio_sys_rst > 0)
+			if (pwr_data->bt_gpio_sys_rst > 0 &&
+			    pwr_data->bt_gpio_sys_rst_requested) {
 				gpio_free(pwr_data->bt_gpio_sys_rst);
-			if (pwr_data->bt_gpio_debug  >  0)
+				pwr_data->bt_gpio_sys_rst_requested = false;
+			}
+			if (pwr_data->bt_gpio_debug > 0 &&
+			    pwr_data->bt_gpio_debug_requested) {
 				gpio_free(pwr_data->bt_gpio_debug);
+				pwr_data->bt_gpio_debug_requested = false;
+			}
 		}
 regulator_failed:
 		rc = handle_pwr_disable_req(PLATFORM_CORE,
@@ -1511,7 +1529,7 @@ static int get_gpio_dt_pinfo(struct platform_device *pdev)
 		pr_warn("sw_cntrl-gpio not provided in devicetree\n");
 	}
 #ifdef CONFIG_FMD_ENABLE
-	if (pinctrl1) {
+	if (!IS_ERR(pinctrl1)) {
 		sw_ctrl = pinctrl_lookup_state(pinctrl1, "sw_ctrl");
 		if (IS_ERR_OR_NULL(sw_ctrl)) {
 			ret = PTR_ERR(sw_ctrl);
@@ -1691,6 +1709,13 @@ static void bt_signal_handler(struct work_struct *w_arg)
 	siginfo.si_signo = SIGIO;
 	siginfo.si_code = SI_QUEUE;
 	siginfo.si_int = pwr_data->wrkq_signal_state;
+
+	if (!pid_alive(pwr_data->reftask_bt)) {
+		pr_err("%s: HAL(%d) is dead, failed to send signal\n", __func__,
+			pwr_data->reftask_bt->pid);
+		return;
+	}
+
 	rc = send_sig_info(siginfo.si_signo, &siginfo, pwr_data->reftask_bt);
 	if (rc < 0)
 		pr_err("%s: failed (%d) to send SIG to HAL(%d)\n", __func__,
@@ -1709,6 +1734,13 @@ static void uwb_signal_handler(struct work_struct *w_arg)
 	siginfo.si_signo =  SIGIO;
 	siginfo.si_code = SI_QUEUE;
 	siginfo.si_int = pwr_data->wrkq_signal_state;
+
+	if (!pid_alive(pwr_data->reftask_uwb)) {
+		pr_err("%s: HAL(%d) is dead, failed to send signal\n", __func__,
+			pwr_data->reftask_uwb->pid);
+		return;
+	}
+
 	rc = send_sig_info(siginfo.si_signo, &siginfo, pwr_data->reftask_uwb);
 	if (rc < 0)
 		pr_err("%s: failed (%d) to send SIG to HAL(%d)\n", __func__,
