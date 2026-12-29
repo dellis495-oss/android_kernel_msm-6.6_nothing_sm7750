@@ -711,7 +711,7 @@ int reuseport_attach_prog(struct sock *sk, struct bpf_prog *prog)
 		 * TCP_CLOSE: requests can still migrate to it.
 		 */
 		if (sk_is_tcp(sk) &&
-		    inet_csk(sk)->unhashed_state == TCP_LISTEN)
+		    inet_csk_unhashed_state(inet_csk(sk)) == TCP_LISTEN)
 			return -EINVAL;
 
 		err = reuseport_alloc(sk, false);
