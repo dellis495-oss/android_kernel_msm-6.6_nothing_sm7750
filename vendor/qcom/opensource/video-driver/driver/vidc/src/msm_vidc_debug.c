@@ -403,6 +403,11 @@ static ssize_t trigger_ssr_write(struct file *filp, const char __user *buf,
 		return 0;
 	}
 
+	if (core != g_core) {
+		d_vpr_e("%s: core is no longer valid\n", __func__);
+		return -EINVAL;
+	}
+
 	if (!buf)
 		return -EINVAL;
 
