@@ -264,20 +264,7 @@ struct cam_dma_buff_info {
 	bool is_internal;
 	struct timespec64 ts;
 	int multi_client_device_idx;
-};
-
-struct cam_sec_buff_info {
-	struct dma_buf *buf;
-	struct dma_buf_attachment *attach;
-	struct sg_table *table;
-	enum dma_data_direction dir;
-	int map_count;
-	struct kref ref_count;
-	dma_addr_t paddr;
-	struct list_head list;
-	int ion_fd;
-	unsigned long i_ino;
-	size_t len;
+	bool is_secure_buf;
 };
 
 struct cam_smmu_mini_dump_cb_info {
@@ -345,7 +332,7 @@ static struct cam_dma_buff_info *cam_smmu_find_mapping_by_ion_index(int idx,
 static struct cam_dma_buff_info *cam_smmu_find_mapping_by_dma_buf(int idx,
 	struct dma_buf *buf);
 
-static struct cam_sec_buff_info *cam_smmu_find_mapping_by_sec_buf_idx(int idx,
+static struct cam_dma_buff_info *cam_smmu_find_mapping_by_sec_buf_idx(int idx,
 	int ion_fd, struct dma_buf *dma_buf);
 
 static int cam_smmu_init_scratch_map(struct scratch_mapping *scratch_map,
@@ -383,6 +370,10 @@ static int cam_smmu_unmap_buf_and_remove_from_list(
 	struct cam_dma_buff_info *mapping_info, int idx);
 
 static int cam_smmu_free_scratch_buffer_remove_from_list(
+	struct cam_dma_buff_info *mapping_info,
+	int idx);
+
+static int cam_smmu_secure_unmap_buf_and_remove_from_list(
 	struct cam_dma_buff_info *mapping_info,
 	int idx);
 
@@ -761,11 +752,11 @@ static void cam_smmu_dump_cb_info(int idx)
 			i++;
 			CAM_CONVERT_TIMESTAMP_FORMAT(mapping->ts, hrs, min, sec, ms);
 			CAM_ERR(CAM_SMMU,
-				"%llu:%llu:%llu:%llu: %u ion_fd=%d i_ino=%lu start=0x%lx end=0x%lx len=%lu region=%d",
+				"%llu:%llu:%llu:%llu: %u ion_fd=%d i_ino=%lu start=0x%lx end=0x%lx len=%lu region=%d is_secure=%d",
 				hrs, min, sec, ms, i, mapping->ion_fd, mapping->i_ino,
 				mapping->paddr,
 				((uint64_t)mapping->paddr + (uint64_t)mapping->len),
-				mapping->len, mapping->region_id);
+				mapping->len, mapping->region_id, mapping->is_secure_buf);
 		}
 
 		cam_smmu_dump_monitor_array(&iommu_cb_set.cb_info[idx]);
@@ -780,9 +771,9 @@ static void cam_smmu_print_user_list(int idx)
 	list_for_each_entry(mapping,
 		&iommu_cb_set.cb_info[idx].smmu_buf_list, list) {
 		CAM_ERR(CAM_SMMU,
-			"ion_fd = %d, i_ino=%lu, paddr= 0x%lx, len = %lu, region = %d",
+			"ion_fd = %d, i_ino=%lu, paddr= 0x%lx, len = %lu, region = %d, is_secure = %d",
 			mapping->ion_fd, mapping->i_ino, mapping->paddr, mapping->len,
-			mapping->region_id);
+			mapping->region_id, mapping->is_secure_buf);
 	}
 }
 
@@ -1452,10 +1443,10 @@ static struct cam_dma_buff_info *cam_smmu_find_mapping_by_dma_buf(int idx,
 	return NULL;
 }
 
-static struct cam_sec_buff_info *cam_smmu_find_mapping_by_sec_buf_idx(int idx,
+static struct cam_dma_buff_info *cam_smmu_find_mapping_by_sec_buf_idx(int idx,
 	int ion_fd, struct dma_buf *dmabuf)
 {
-	struct cam_sec_buff_info *mapping;
+	struct cam_dma_buff_info *mapping;
 	unsigned long i_ino;
 
 	i_ino = file_inode(dmabuf->file)->i_ino;
@@ -1483,7 +1474,10 @@ static void cam_smmu_clean_user_buffer_list(int idx)
 			(void *)mapping_info->paddr, idx,
 			mapping_info->ion_fd, mapping_info->i_ino);
 
-		if (mapping_info->ion_fd == 0xDEADBEEF)
+		if (mapping_info->is_secure_buf) {
+			ret = cam_smmu_secure_unmap_buf_and_remove_from_list(
+					mapping_info, idx);
+		} else if (mapping_info->ion_fd == 0xDEADBEEF)
 			/* Clean up scratch buffers */
 			ret = cam_smmu_free_scratch_buffer_remove_from_list(
 							mapping_info, idx);
@@ -3142,7 +3136,7 @@ static enum cam_smmu_buf_state cam_smmu_check_secure_fd_in_list(int idx,
 	int ion_fd, struct dma_buf *dmabuf, dma_addr_t *paddr_ptr, size_t *len_ptr,
 	struct kref **ref_count)
 {
-	struct cam_sec_buff_info *mapping;
+	struct cam_dma_buff_info *mapping;
 	unsigned long i_ino;
 
 	i_ino = file_inode(dmabuf->file)->i_ino;
@@ -3166,7 +3160,7 @@ static enum cam_smmu_buf_state cam_smmu_validate_secure_fd_in_list(int idx,
 	int ion_fd, struct dma_buf *dmabuf, dma_addr_t *paddr_ptr, size_t *len_ptr,
 		unsigned long *inode, struct kref **ref_count)
 {
-	struct cam_sec_buff_info *mapping;
+	struct cam_dma_buff_info *mapping;
 	unsigned long i_ino;
 
 	i_ino = file_inode(dmabuf->file)->i_ino;
@@ -3581,7 +3575,7 @@ static int cam_smmu_map_stage2_buffer_and_add_to_list(int idx, int ion_fd,
 	int rc = 0;
 	struct dma_buf_attachment *attach = NULL;
 	struct sg_table *table = NULL;
-	struct cam_sec_buff_info *mapping_info;
+	struct cam_dma_buff_info *mapping_info;
 
 	/* clean the content from clients */
 	*paddr_ptr = (dma_addr_t)NULL;
@@ -3624,7 +3618,7 @@ static int cam_smmu_map_stage2_buffer_and_add_to_list(int idx, int ion_fd,
 	*len_ptr = (size_t)sg_dma_len(table->sgl);
 
 	/* fill up mapping_info */
-	mapping_info = CAM_MEM_ZALLOC(sizeof(struct cam_sec_buff_info), GFP_KERNEL);
+	mapping_info = CAM_MEM_ZALLOC(sizeof(struct cam_dma_buff_info), GFP_KERNEL);
 	if (!mapping_info) {
 		rc = -ENOMEM;
 		goto err_unmap_sg;
@@ -3639,6 +3633,9 @@ static int cam_smmu_map_stage2_buffer_and_add_to_list(int idx, int ion_fd,
 	mapping_info->buf = dmabuf;
 	mapping_info->attach = attach;
 	mapping_info->table = table;
+	mapping_info->is_secure_buf = true;
+
+	CAM_GET_TIMESTAMP(mapping_info->ts);
 
 	kref_init(&mapping_info->ref_count);
 	*ref_count = &mapping_info->ref_count;
@@ -3737,7 +3734,7 @@ get_addr_end:
 EXPORT_SYMBOL(cam_smmu_map_stage2_iova);
 
 static int cam_smmu_secure_unmap_buf_and_remove_from_list(
-		struct cam_sec_buff_info *mapping_info,
+		struct cam_dma_buff_info *mapping_info,
 		int idx)
 {
 	if ((!mapping_info->buf) || (!mapping_info->table) ||
@@ -3774,7 +3771,7 @@ int cam_smmu_unmap_stage2_iova(int handle, int ion_fd, struct dma_buf *dma_buf,
 	bool force_unmap)
 {
 	int idx, rc;
-	struct cam_sec_buff_info *mapping_info;
+	struct cam_dma_buff_info *mapping_info;
 
 	/* find index in the iommu_cb_set.cb_info */
 	idx = GET_SMMU_TABLE_IDX(handle);
@@ -3886,6 +3883,12 @@ bool cam_smmu_supports_shared_region(int handle)
 {
 	int idx = GET_SMMU_TABLE_IDX(handle);
 	bool is_shared;
+
+	if (idx < 0 || idx >= iommu_cb_set.cb_num) {
+		CAM_ERR(CAM_SMMU, "Error: handle or index invalid. idx = %d hdl = 0x%x",
+			idx, handle);
+		return false;
+	}
 
 	mutex_lock(&iommu_cb_set.cb_info[idx].lock);
 	is_shared = (iommu_cb_set.cb_info[idx].shared_support) ? true : false;

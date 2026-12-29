@@ -3018,7 +3018,16 @@ error:
 static void __cam_req_mgr_free_link(struct cam_req_mgr_core_link *link)
 {
 	ptrdiff_t i;
+
+	/*
+	 * Acquire link->lock to synchronize with cam_req_mgr_cb_add_req()
+	 * and prevent TOCTOU race when freeing in_q
+	 */
+	mutex_lock(&link->lock);
 	CAM_MEM_FREE(link->req.in_q);
+	link->req.in_q = NULL;
+	mutex_unlock(&link->lock);
+
 	link->parent = NULL;
 	i = link - g_links;
 	CAM_DBG(CAM_CRM, "free link index %d", i);
@@ -3424,7 +3433,7 @@ int cam_req_mgr_sync_info_for_sync_mode(
 			break;
 		case CAM_SYNC_TYPE_APPLY_AT_EOF:
 			sync_slot->ops.apply_at_eof = slot->ops.apply_at_eof;
-			if (sync_slot->ops.num_dev == MAX_DEV_FOR_SPECIAL_OPS)
+			if (sync_slot->ops.num_dev >= MAX_DEV_FOR_SPECIAL_OPS)
 				CAM_WARN(CAM_CRM,
 					"Sync link 0x%x slot:%d already has %d devices, can't add more",
 					link->sync_link[i]->link_hdl, idx, sync_slot->ops.num_dev);
@@ -3587,7 +3596,7 @@ int cam_req_mgr_process_add_req(void *priv, void *data)
 
 	if (add_req->trigger_eof) {
 		slot->ops.apply_at_eof = true;
-		if (slot->ops.num_dev == MAX_DEV_FOR_SPECIAL_OPS) {
+		if (slot->ops.num_dev >= MAX_DEV_FOR_SPECIAL_OPS) {
 			CAM_ERR(CAM_REQ,
 				"Req_id %llu slot:%d already has %d devices, can't add more",
 				add_req->req_id, idx, slot->ops.num_dev);
@@ -4099,6 +4108,16 @@ static int cam_req_mgr_cb_add_req(struct cam_req_mgr_add_request *add_req)
 		link->state, link->link_hdl);
 
 	mutex_lock(&link->lock);
+
+	/*
+	 * UAF mitigation: Check if in_q was freed
+	 */
+	if (!link->req.in_q) {
+		CAM_ERR(CAM_CRM, "in_q freed for link %x", add_req->link_hdl);
+		mutex_unlock(&link->lock);
+		return -EINVAL;
+	}
+
 	/* Validate if req id is present in input queue */
 	idx = __cam_req_mgr_find_slot_for_req(link->req.in_q, add_req->req_id);
 	if (idx < 0) {
@@ -4426,6 +4445,14 @@ static int cam_req_mgr_cb_notify_trigger(
 	if (!in_q) {
 		CAM_DBG(CAM_CRM, "in_q ptr NULL, link_hdl %x", trigger_data->link_hdl);
 		spin_unlock_bh(&link->req.reset_link_spin_lock);
+		rc = -EINVAL;
+		goto end;
+	}
+
+	if (link->state < CAM_CRM_LINK_STATE_READY) {
+		spin_unlock_bh(&link->req.reset_link_spin_lock);
+		CAM_ERR_RATE_LIMIT(CAM_CRM, "Trigger received in link_state %d link_hdl %x",
+			link->state, trigger_data->link_hdl);
 		rc = -EINVAL;
 		goto end;
 	}
@@ -5044,7 +5071,9 @@ int cam_req_mgr_destroy_session(
 			link->is_shutdown = is_shutdown;
 			__cam_req_mgr_unlink(cam_session, link);
 			__cam_req_mgr_free_link(link);
+			cam_session->links[i] = NULL;
 		}
+		cam_session->num_links = 0;
 	}
 	list_del(&cam_session->entry);
 	mutex_unlock(&cam_session->lock);
@@ -5985,7 +6014,7 @@ static int cam_req_mgr_dump_state_monitor_info(
 	struct cam_common_hw_dump_args  dump_args;
 	size_t                          buf_len;
 	size_t                          remain_len;
-	uint32_t                        min_len;
+	size_t                          min_len;
 	uintptr_t                       cpu_addr;
 
 	rc = cam_mem_get_cpu_buf(dump_info->buf_handle,
@@ -6009,7 +6038,7 @@ static int cam_req_mgr_dump_state_monitor_info(
 		sizeof(struct cam_common_hw_dump_header) * CAM_CRM_DUMP_EVENT_NUM_HEADERS));
 
 	if (remain_len < min_len) {
-		CAM_WARN(CAM_CRM, "Dump buffer exhaust remain %zu min %u",
+		CAM_WARN(CAM_CRM, "Dump buffer exhaust remain %zu min %zu",
 			remain_len, min_len);
 		cam_mem_put_cpu_buf(dump_info->buf_handle);
 		return -ENOSPC;

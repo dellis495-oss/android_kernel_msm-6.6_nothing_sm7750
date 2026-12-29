@@ -91,6 +91,13 @@ static int cam_icp_dump_io_cfg(struct cam_icp_hw_ctx_data *ctx_data,
 		return rc;
 	}
 
+	if (size > len) {
+		CAM_ERR(CAM_ICP, "Not enough buffer, handle: 0x%x, length: %u, size: %u",
+			buf_handle, len, size);
+		cam_mem_put_cpu_buf(buf_handle);
+		return -EINVAL;
+	}
+
 	io_size = size / sizeof(uint32_t);
 	ptr = (uint32_t *)vaddr_ptr;
 	for (i = 0; i < io_size; i++) {
@@ -6457,7 +6464,7 @@ static int cam_icp_mgr_process_io_cfg(struct cam_icp_hw_mgr *hw_mgr,
 {
 	int i, j, k, rc = 0;
 	struct cam_buf_io_cfg *io_cfg_ptr = NULL;
-	int32_t sync_in_obj[CAM_MAX_IN_RES];
+	int32_t sync_in_obj[CAM_MAX_IN_RES] = {0};
 	int32_t merged_sync_in_obj;
 
 	io_cfg_ptr = (struct cam_buf_io_cfg *) ((uint32_t *) &packet->payload_flex +
@@ -6467,6 +6474,12 @@ static int cam_icp_mgr_process_io_cfg(struct cam_icp_hw_mgr *hw_mgr,
 
 	for (i = 0, j = 0, k = 0; i < packet->num_io_configs; i++) {
 		if (io_cfg_ptr[i].direction == CAM_BUF_INPUT) {
+			if (j >= CAM_MAX_IN_RES) {
+				CAM_ERR(CAM_ICP, "%s: too many input resources: %u, max allowed: %d",
+					ctx_data->ctx_id_string, j, CAM_MAX_IN_RES);
+				return -EINVAL;
+			}
+
 			sync_in_obj[j++] = io_cfg_ptr[i].fence;
 			prepare_args->num_in_map_entries++;
 		} else if ((io_cfg_ptr[i].direction == CAM_BUF_OUTPUT) ||
@@ -6711,6 +6724,9 @@ static int cam_icp_llcc_sys_cache_config_util(
 	int rc = 0;
 
 	if (scid_match == false) {
+		if (ctx_data->sys_cache_cfg.num >= CAM_ICP_SYS_CACHE_TYPE_MAX)
+			return -EINVAL;
+
 		current_info->scid_id = blob_info->scid_id;
 		current_info->staling_distance = blob_info->staling_distance;
 		current_info->llcc_staling_mode = blob_info->llcc_staling_mode;
@@ -7044,6 +7060,13 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 		}
 
 		sys_cache_blob_info = (struct cam_sys_cache_config_request *)blob_data;
+		if (sys_cache_blob_info->num > CAM_ICP_SYS_CACHE_TYPE_MAX) {
+			CAM_ERR(CAM_ICP, "%s: Invalid num %u > %u",
+				ctx_data->ctx_id_string, sys_cache_blob_info->num,
+				CAM_ICP_SYS_CACHE_TYPE_MAX);
+			return -EINVAL;
+		}
+
 		scid_blob_size = sizeof(struct cam_sys_cache_config_request) +
 			((sys_cache_blob_info->num - 1) *
 			sizeof(struct cam_sys_cache_config));
@@ -7079,6 +7102,15 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 							.staling_distance);
 					break;
 				}
+			}
+
+			if (!scid_match &&
+				sys_cache_cfg->num >= CAM_ICP_SYS_CACHE_TYPE_MAX) {
+				CAM_ERR(CAM_ICP,
+					"%s: scid table full (%u), dropping new scid %u",
+					ctx_data->ctx_id_string, sys_cache_cfg->num,
+					sys_cache_blob_info->sys_cache_config_flex[j].scid_id);
+				continue;
 			}
 
 			rc = cam_icp_llcc_sys_cache_config_util(
@@ -7767,6 +7799,13 @@ static int cam_icp_mgr_hw_dump(void *hw_priv, void *hw_dump_args)
 	remain_len = icp_dump_args.buf_len - dump_args->offset;
 	min_len = sizeof(struct cam_icp_dump_header) +
 			(CAM_ICP_DUMP_NUM_WORDS_MGR * sizeof(uint32_t));
+	if (remain_len < min_len) {
+		CAM_WARN(CAM_ICP, "[%s] dump buffer exhaust remain %zu min %u",
+			hw_mgr->hw_mgr_name, remain_len, min_len);
+		rc = -ENOSPC;
+		goto put_cpu_buf;
+	}
+
 	/* Dumping hw mgr info */
 	dst = (uint8_t *)icp_dump_args.cpu_addr + dump_args->offset;
 	hdr = (struct cam_icp_dump_header *)dst;
@@ -7788,6 +7827,13 @@ static int cam_icp_mgr_hw_dump(void *hw_priv, void *hw_dump_args)
 	remain_len = icp_dump_args.buf_len - dump_args->offset;
 	min_len = sizeof(struct cam_icp_dump_header) +
 			(CAM_ICP_DUMP_NUM_WORDS_REQ * sizeof(uint64_t));
+	if (remain_len < min_len) {
+		CAM_WARN(CAM_ICP, "[%s] dump buffer exhaust remain %zu min %u",
+			hw_mgr->hw_mgr_name, remain_len, min_len);
+		rc = -ENOSPC;
+		goto put_cpu_buf;
+	}
+
 	/* Dumping time info */
 	dst = (uint8_t *)icp_dump_args.cpu_addr + dump_args->offset;
 	hdr = (struct cam_icp_dump_header *)dst;
@@ -8317,6 +8363,10 @@ static int cam_icp_get_acquire_info_v1(struct cam_icp_hw_mgr *hw_mgr,
 		return -EFAULT;
 	}
 
+	acquire_info->secure_mode = icp_dev_acquire_info.secure_mode;
+	acquire_info->num_out_res = icp_dev_acquire_info.num_out_res;
+	acquire_info->dev_type = icp_dev_acquire_info.dev_type;
+
 	acquire_size_unified = sizeof(struct cam_icp_acquire_dev_info_unified) +
 		((icp_dev_acquire_info.num_out_res) *
 		sizeof(struct cam_icp_res_info_unified));
@@ -8446,6 +8496,10 @@ static int cam_icp_get_acquire_info_v2(struct cam_icp_hw_mgr *hw_mgr,
 		CAM_MEM_FREE(acquire_info);
 		return -EFAULT;
 	}
+
+	acquire_info->secure_mode = icp_dev_acquire_info_v2.secure_mode;
+	acquire_info->num_out_res = icp_dev_acquire_info_v2.num_out_res;
+	acquire_info->dev_type = icp_dev_acquire_info_v2.dev_type;
 
 	acquire_size_unified = sizeof(struct cam_icp_acquire_dev_info_unified) +
 		((icp_dev_acquire_info_v2.num_out_res) *
@@ -9085,7 +9139,7 @@ static int cam_icp_vm_rcv_msg(void *hw_mgr_priv, void *msg, uint32_t size)
 	int rc = 0;
 
 	if (!hw_mgr) {
-		CAM_ERR(CAM_ICP, "%s invalid hw_mgr_priv",  hw_mgr->hw_mgr_name);
+		CAM_ERR(CAM_ICP, "invalid hw_mgr_priv");
 		return -EINVAL;
 	}
 

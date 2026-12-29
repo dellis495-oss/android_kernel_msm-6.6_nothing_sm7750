@@ -242,6 +242,13 @@ static int cam_jpeg_process_next_hw_update(void *priv, void *data,
 	ctx_data = (struct cam_jpeg_hw_ctx_data *)data;
 	dev_type = ctx_data->jpeg_dev_acquire_info.dev_type;
 	p_cfg_req = hw_mgr->dev_hw_cfg_args[dev_type][0];
+	if (!p_cfg_req) {
+		CAM_ERR(CAM_JPEG, "cfg req is NULL for dev_type %u, device may have been flushed",
+			dev_type);
+		buf_data->evt_param = CAM_SYNC_JPEG_EVENT_INVLD_CMD;
+		return -EINVAL;
+	}
+
 	config_args = (struct cam_hw_config_args *)&p_cfg_req->hw_cfg_args;
 
 	if (!hw_mgr->devices[dev_type][0]->hw_ops.reset) {
@@ -691,8 +698,8 @@ static int cam_jpeg_insert_cdm_change_base(
 		return rc;
 	}
 
-	if (config_args->hw_update_entries[CAM_JPEG_CHBASE_CMD_BUFF_IDX].offset >=
-		ch_base_len) {
+	if ((config_args->hw_update_entries[CAM_JPEG_CHBASE_CMD_BUFF_IDX].offset +
+		(2 * sizeof(uint32_t))) >= ch_base_len) {
 		CAM_ERR(CAM_JPEG, "Not enough buf offset %d len %d",
 			config_args->hw_update_entries[CAM_JPEG_CHBASE_CMD_BUFF_IDX].offset,
 			ch_base_len);
@@ -806,7 +813,7 @@ static int cam_jpeg_mgr_process_hw_update_entries(void *priv, void *data)
 	}
 
 	ctx_data = (struct cam_jpeg_hw_ctx_data *)config_args->ctxt_to_hw_map;
-	if (!ctx_data->in_use) {
+	if (!ctx_data || !ctx_data->in_use) {
 		CAM_ERR(CAM_JPEG, "ctx is not in use");
 		mutex_unlock(&hw_mgr->hw_mgr_mutex);
 		rc = -EINVAL;
@@ -929,7 +936,7 @@ static int cam_jpeg_mgr_config_hw(void *hw_mgr_priv, void *config_hw_args)
 	mutex_lock(&hw_mgr->hw_mgr_mutex);
 
 	ctx_data = (struct cam_jpeg_hw_ctx_data *)config_args->ctxt_to_hw_map;
-	if (!ctx_data->in_use) {
+	if (!ctx_data || !ctx_data->in_use) {
 		CAM_ERR(CAM_JPEG, "ctx is not in use");
 		mutex_unlock(&hw_mgr->hw_mgr_mutex);
 		return -EINVAL;
@@ -1017,7 +1024,7 @@ static int cam_jpeg_mgr_prepare_hw_update(void *hw_mgr_priv,
 
 	mutex_lock(&hw_mgr->hw_mgr_mutex);
 	ctx_data = (struct cam_jpeg_hw_ctx_data *)prepare_args->ctxt_to_hw_map;
-	if (!ctx_data->in_use) {
+	if (!ctx_data || !ctx_data->in_use) {
 		CAM_ERR(CAM_JPEG, "ctx is not in use");
 		mutex_unlock(&hw_mgr->hw_mgr_mutex);
 		return -EINVAL;

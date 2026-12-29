@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include "cam_sync_dma_fence.h"
@@ -259,11 +259,13 @@ static void __cam_dma_fence_dump_monitor_array(int dma_row_idx)
 }
 
 int cam_dma_fence_get_put_ref(
-	bool get_or_put, int32_t dma_fence_row_idx)
+	bool get_or_put, int32_t dma_fence_row_idx, struct dma_fence *expected_fence)
 {
 	struct dma_fence *dma_fence;
 	struct cam_dma_fence_row *row;
 	int rc = 0;
+	uint64_t seqno = 0;
+	uint32_t refcnt = 0;
 
 	if ((dma_fence_row_idx < 0) ||
 		(dma_fence_row_idx >= CAM_DMA_FENCE_MAX_FENCES)) {
@@ -285,6 +287,17 @@ int cam_dma_fence_get_put_ref(
 
 	dma_fence = row->fence;
 
+	if (expected_fence && (dma_fence != expected_fence)) {
+		CAM_ERR(CAM_DMA_FENCE,
+			"dma fence mismatch at idx: %d exp: %pK actual: %pK row recycled",
+			dma_fence_row_idx, expected_fence, dma_fence);
+		spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
+		dma_fence_put(expected_fence);
+		return -EINVAL;
+	}
+
+	seqno = dma_fence->seqno;
+	refcnt = kref_read(&dma_fence->refcount);
 	if (get_or_put)
 		dma_fence_get(dma_fence);
 	else
@@ -292,9 +305,9 @@ int cam_dma_fence_get_put_ref(
 
 	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
 
-	CAM_DBG(CAM_DMA_FENCE, "Refcnt: %u after %s for dma fence with seqno: %llu",
-		kref_read(&dma_fence->refcount), (get_or_put ? "getref" : "putref"),
-		dma_fence->seqno);
+	CAM_DBG(CAM_DMA_FENCE,
+		"Refcnt: %u before %s for dma fence with seqno: %llu",
+		refcnt, (get_or_put ? "getref" : "putref"), seqno);
 
 	return rc;
 
@@ -504,14 +517,20 @@ int cam_dma_fence_internal_signal(
 	spin_lock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
 	row = &g_cam_dma_fence_dev->rows[dma_fence_row_idx];
 
-	/* Ensures sync obj cb is not invoked */
-	row->sync_signal_dma = true;
 	dma_fence = row->fence;
 
 	if (IS_ERR_OR_NULL(dma_fence)) {
 		CAM_ERR(CAM_DMA_FENCE, "DMA fence in row: %d is invalid",
 			dma_fence_row_idx);
 		rc = -EINVAL;
+		goto monitor_dump;
+	}
+
+	if (row->fd != signal_dma_fence->dma_fence_fd) {
+		CAM_WARN(CAM_DMA_FENCE,
+			"Stale dma fence signal for fd: %d row: %d current fd: %d",
+			signal_dma_fence->dma_fence_fd, dma_fence_row_idx, row->fd);
+		rc = 0;
 		goto monitor_dump;
 	}
 
@@ -522,6 +541,9 @@ int cam_dma_fence_internal_signal(
 		rc = 0;
 		goto monitor_dump;
 	}
+
+	/* Ensures sync obj cb is not invoked */
+	row->sync_signal_dma = true;
 
 	if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE, &cam_sync_monitor_mask))
 		cam_generic_fence_update_monitor_array(dma_fence_row_idx,
@@ -689,6 +711,13 @@ static int __cam_dma_fence_release(int32_t dma_row_idx)
 	dma_fence = row->fence;
 
 	if (row->state == CAM_DMA_FENCE_STATE_INVALID) {
+		if (test_bit(dma_row_idx, g_cam_dma_fence_dev->bitmap)) {
+			memset(row, 0, sizeof(struct cam_dma_fence_row));
+			clear_bit(dma_row_idx, g_cam_dma_fence_dev->bitmap);
+			spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_row_idx]);
+			return 0;
+		}
+
 		CAM_ERR(CAM_DMA_FENCE, "Invalid row index: %u, state: %u",
 			dma_row_idx, row->state);
 		rc = -EINVAL;
@@ -820,6 +849,9 @@ void cam_dma_fence_close(void)
 				__cam_dma_fence_signal_fence(row->fence, -EADV);
 			}
 			dma_fence_put(row->fence);
+			memset(row, 0, sizeof(struct cam_dma_fence_row));
+			clear_bit(i, g_cam_dma_fence_dev->bitmap);
+		} else if (test_bit(i, g_cam_dma_fence_dev->bitmap)) {
 			memset(row, 0, sizeof(struct cam_dma_fence_row));
 			clear_bit(i, g_cam_dma_fence_dev->bitmap);
 		}

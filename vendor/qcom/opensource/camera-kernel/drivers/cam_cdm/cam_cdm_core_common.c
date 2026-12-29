@@ -683,6 +683,7 @@ int cam_cdm_process_cmd(void *hw_priv,
 				CAM_ERR(CAM_ISP, "CDM[%u] acquire ownership failed",
 					cdm_hw->soc_info.index);
 				CAM_MEM_FREE(core->clients[idx]);
+				core->clients[idx] = NULL;
 				mutex_unlock(&cdm_hw->hw_mutex);
 				break;
 			}
