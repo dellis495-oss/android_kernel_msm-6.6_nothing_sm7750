@@ -726,10 +726,27 @@ static int _disp_tz_interrupt_stats(void)
 	return len;
 }
 
+static bool is_tz_log_ring_valid(uint32_t ring_off, uint32_t ring_len,
+		uint32_t buf_size)
+{
+	/* Add size sanity check so that ring buffer stays within diag_buf */
+	if (ring_off >= buf_size ||
+			ring_len > buf_size - ring_off) {
+		pr_err("%s: invalid ring_off(0x%x)/ring_len(0x%x) for buf_size(0x%x)\n",
+			__func__, ring_off, ring_len, buf_size);
+		return false;
+	}
+
+	return true;
+}
+
 static int _disp_tz_log_stats_legacy(void)
 {
 	int len = 0;
 	unsigned char *ptr;
+
+	if (!is_tz_log_ring_valid(tzdbg.diag_buf->ring_off, 0, debug_rw_buf_size))
+		return 0;
 
 	ptr = (unsigned char *)tzdbg.diag_buf +
 					tzdbg.diag_buf->ring_off;
@@ -1071,6 +1088,10 @@ static int _disp_tz_log_stats(size_t count)
 	struct tzdbg_log_v2_t *log_v2_ptr;
 	struct tzdbg_log_t *log_ptr;
 
+	if (!is_tz_log_ring_valid(tzdbg.diag_buf->ring_off, tzdbg.diag_buf->ring_len,
+			debug_rw_buf_size))
+		return 0;
+
 	log_ptr = (struct tzdbg_log_t *)((unsigned char *)tzdbg.diag_buf +
 			tzdbg.diag_buf->ring_off -
 			offsetof(struct tzdbg_log_t, log_buf));
@@ -1092,6 +1113,10 @@ static int _disp_hyp_log_stats(size_t count)
 	static struct hypdbg_log_pos_t log_start = {0};
 	uint8_t *log_ptr;
 	uint32_t log_len;
+
+	if (!is_tz_log_ring_valid(tzdbg.hyp_diag_buf->ring_off, 0,
+			tzdbg.hyp_debug_rw_buf_size))
+		return 0;
 
 	log_ptr = (uint8_t *)((unsigned char *)tzdbg.hyp_diag_buf +
 				tzdbg.hyp_diag_buf->ring_off);
@@ -1370,15 +1395,12 @@ static ssize_t tzdbg_fs_read_encrypted(int tz_id, char __user *buf,
 static ssize_t tzdbg_fs_read(struct file *file, char __user *buf,
 	size_t count, loff_t *offp)
 {
-	struct seq_file *seq = file->private_data;
 	int tz_id = TZDBG_STATS_MAX;
 
-	if (seq)
-		tz_id = *(int *)(seq->private);
-	else {
-		pr_err("%s: Seq data null unable to proceed\n", __func__);
-		return 0;
-	}
+	tz_id = *(int *)((struct seq_file *)file->private_data)->private;
+
+	if (tz_id < 0 || tz_id >= TZDBG_STATS_MAX)
+		return -EINVAL;
 
 	if (!tzdbg.is_encrypted_log_enabled ||
 	    (tz_id == TZDBG_HYP_GENERAL || tz_id == TZDBG_HYP_LOG)
@@ -1390,13 +1412,18 @@ static ssize_t tzdbg_fs_read(struct file *file, char __user *buf,
 
 static int tzdbg_procfs_open(struct inode *inode, struct file *file)
 {
+	void *data = NULL;
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,0,0))
-       return single_open(file, NULL, PDE_DATA(inode));
+#if KERNEL_VERSION(6, 0, 0) >= LINUX_VERSION_CODE
+	data = PDE_DATA(inode);
 #else
-       return single_open(file, NULL, pde_data(inode));
+	data = pde_data(inode);
 #endif
 
+	if (!data)
+		return -EINVAL;
+
+	return single_open(file, NULL, data);
 }
 
 static int tzdbg_procfs_release(struct inode *inode, struct file *file)
