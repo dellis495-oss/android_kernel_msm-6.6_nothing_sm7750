@@ -475,6 +475,19 @@ static void fuse_adjust_compat(struct fuse_conn *fc, struct fuse_args *args)
 			break;
 		}
 	}
+
+	if ((args->opcode == FUSE_LOOKUP ||
+	     args->opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
+	    args->out_numargs > 1 && !fuse_bpf_backing_allowed(fc)) {
+		/*
+		 * Keep out_numargs and out_args[1].value intact for callers
+		 * such as fuse_bpf_simple_request(), while clearing out_argvar
+		 * and out_args[1].size so copy_out_args() rejects any trailing
+		 * fuse_entry_bpf_out payload.
+		 */
+		args->out_argvar = false;
+		args->out_args[1].size = 0;
+	}
 }
 
 static void fuse_force_creds(struct fuse_req *req)
@@ -859,6 +872,10 @@ static int fuse_try_move_page(struct fuse_copy_state *cs, struct page **pagep)
 	if (WARN_ON(folio_test_mlocked(oldfolio)))
 		goto out_fallback_unlock;
 
+	err = lock_request(cs->req);
+	if (err)
+		goto out_fallback_unlock;
+
 	replace_page_cache_folio(oldfolio, newfolio);
 
 	folio_get(newfolio);
@@ -872,20 +889,7 @@ static int fuse_try_move_page(struct fuse_copy_state *cs, struct page **pagep)
 	 */
 	pipe_buf_release(cs->pipe, buf);
 
-	err = 0;
-	spin_lock(&cs->req->waitq.lock);
-	if (test_bit(FR_ABORTED, &cs->req->flags))
-		err = -ENOENT;
-	else
-		*pagep = &newfolio->page;
-	spin_unlock(&cs->req->waitq.lock);
-
-	if (err) {
-		folio_unlock(newfolio);
-		folio_put(newfolio);
-		goto out_put_old;
-	}
-
+	*pagep = &newfolio->page;
 	folio_unlock(oldfolio);
 	/* Drop ref for ap->pages[] array */
 	folio_put(oldfolio);
@@ -937,7 +941,7 @@ static int fuse_ref_page(struct fuse_copy_state *cs, struct page *page,
 	cs->nr_segs++;
 	cs->len = 0;
 
-	return 0;
+	return lock_request(cs->req);
 }
 
 /*
@@ -999,17 +1003,41 @@ static int fuse_copy_pages(struct fuse_copy_state *cs, unsigned nbytes,
 	struct fuse_req *req = cs->req;
 	struct fuse_args_pages *ap = container_of(req->args, typeof(*ap), args);
 
+	if (ap->uses_folios) {
+		for (i = 0; i < ap->num_folios && (nbytes || zeroing); i++) {
+			int err;
+			unsigned int offset = ap->folio_descs[i].offset;
+			unsigned int count = min(nbytes, ap->folio_descs[i].length);
+			struct page *orig, *pagep;
 
-	for (i = 0; i < ap->num_pages && (nbytes || zeroing); i++) {
-		int err;
-		unsigned int offset = ap->descs[i].offset;
-		unsigned int count = min(nbytes, ap->descs[i].length);
+			orig = pagep = &ap->folios[i]->page;
 
-		err = fuse_copy_page(cs, &ap->pages[i], offset, count, zeroing);
-		if (err)
-			return err;
+			err = fuse_copy_page(cs, &pagep, offset, count, zeroing);
+			if (err)
+				return err;
 
-		nbytes -= count;
+			nbytes -= count;
+
+			/*
+			 *  fuse_copy_page may have moved a page from a pipe
+			 *  instead of copying into our given page, so update
+			 *  the folios if it was replaced.
+			 */
+			if (pagep != orig)
+				ap->folios[i] = page_folio(pagep);
+		}
+	} else {
+		for (i = 0; i < ap->num_pages && (nbytes || zeroing); i++) {
+			int err;
+			unsigned int offset = ap->descs[i].offset;
+			unsigned int count = min(nbytes, ap->descs[i].length);
+
+			err = fuse_copy_page(cs, &ap->pages[i], offset, count, zeroing);
+			if (err)
+				return err;
+
+			nbytes -= count;
+		}
 	}
 	return 0;
 }
@@ -1739,6 +1767,10 @@ static int fuse_retrieve(struct fuse_mount *fm, struct inode *inode,
 		page = find_get_page(mapping, index);
 		if (!page)
 			break;
+		if (!PageUptodate(page)) {
+			put_page(page);
+			break;
+		}
 
 		this_num = min_t(unsigned, num, PAGE_SIZE - offset);
 		ap->pages[ap->num_pages] = page;
@@ -1967,9 +1999,19 @@ static ssize_t fuse_dev_do_write(struct fuse_dev *fud,
 		}
 	}
 
-	if (!err && !oh.error && (req->in.h.opcode == FUSE_LOOKUP ||
-		     req->in.h.opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
-		req->args->out_args[1].size == sizeof(struct fuse_entry_bpf_out)) {
+	if (!err && !oh.error &&
+	    (req->in.h.opcode == FUSE_LOOKUP ||
+	     req->in.h.opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
+	    req->args->out_numargs > 1 && req->args->out_args[1].size != 0 &&
+	    (!fuse_bpf_backing_allowed(fc) ||
+	     req->args->out_args[1].size != sizeof(struct fuse_entry_bpf_out)))
+		err = -EINVAL;
+
+	if (!err && !oh.error && fuse_bpf_backing_allowed(fc) &&
+	    (req->in.h.opcode == FUSE_LOOKUP ||
+	     req->in.h.opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
+	    req->args->out_numargs > 1 &&
+	    req->args->out_args[1].size == sizeof(struct fuse_entry_bpf_out)) {
 		struct fuse_entry_bpf_out *febo = (struct fuse_entry_bpf_out *)
 				req->args->out_args[1].value;
 		struct fuse_entry_bpf *feb = container_of(febo, struct fuse_entry_bpf, out);
@@ -1978,8 +2020,13 @@ static ssize_t fuse_dev_do_write(struct fuse_dev *fud,
 			struct file *bf = fget(febo->backing_fd);
 
 			if (bf) {
-				if (bf->f_inode->i_sb->s_magic == FUSE_SUPER_MAGIC ||
-				    bf->f_inode->i_sb->s_stack_depth >=
+				umode_t mode = file_inode(bf)->i_mode;
+
+				if (!S_ISREG(mode) && !S_ISDIR(mode)) {
+					fput(bf);
+					bf = ERR_PTR(-EINVAL);
+				} else if (bf->f_inode->i_sb->s_magic == FUSE_SUPER_MAGIC ||
+					   bf->f_inode->i_sb->s_stack_depth >=
 						FILESYSTEM_MAX_STACK_DEPTH) {
 					fput(bf);
 					bf = ERR_PTR(-ELOOP);

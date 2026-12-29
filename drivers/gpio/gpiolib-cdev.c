@@ -94,13 +94,13 @@ static ssize_t call_read_locked(struct file *file, char __user *buf,
 				size_t count, loff_t *f_ps,
 				struct gpio_device *gdev, read_fn func)
 {
-	ssize_t ret;
+	/* Holding SRCU while waiting for events would stall gpiochip_remove(). */
+	scoped_guard(srcu, &gdev->srcu) {
+		if (!READ_ONCE(gdev->chip))
+			return -ENODEV;
+	}
 
-	down_read(&gdev->sem);
-	ret = func(file, buf, count, f_ps);
-	up_read(&gdev->sem);
-
-	return ret;
+	return func(file, buf, count, f_ps);
 }
 
 /*
@@ -827,6 +827,8 @@ static enum hte_return process_hw_ts_thread(void *p)
 		level = (line->raw_level >= 0) ?
 				line->raw_level :
 				gpiod_get_raw_value_cansleep(line->desc);
+		if (level < 0)
+			return HTE_CB_HANDLED;
 
 		if (edflags & GPIO_V2_LINE_FLAG_ACTIVE_LOW)
 			level = !level;
@@ -927,6 +929,7 @@ static irqreturn_t edge_irq_thread(int irq, void *p)
 	struct line *line = p;
 	struct linereq *lr = line->req;
 	struct gpio_v2_line_event le;
+	int level;
 
 	/* Do not leak kernel stack to userspace */
 	memset(&le, 0, sizeof(le));
@@ -947,7 +950,10 @@ static irqreturn_t edge_irq_thread(int irq, void *p)
 
 	switch (READ_ONCE(line->edflags) & GPIO_V2_LINE_EDGE_FLAGS) {
 	case GPIO_V2_LINE_FLAG_EDGE_BOTH:
-		le.id = line_event_id(gpiod_get_value_cansleep(line->desc));
+		level = gpiod_get_value_cansleep(line->desc);
+		if (level < 0)
+			return IRQ_HANDLED;
+		le.id = line_event_id(level);
 		break;
 	case GPIO_V2_LINE_FLAG_EDGE_RISING:
 		le.id = GPIO_V2_LINE_EVENT_RISING_EDGE;
@@ -1417,11 +1423,6 @@ static void gpio_v2_line_config_flags_to_desc_flags(u64 flags,
 	assign_bit(FLAG_ACTIVE_LOW, flagsp,
 		   flags & GPIO_V2_LINE_FLAG_ACTIVE_LOW);
 
-	if (flags & GPIO_V2_LINE_FLAG_OUTPUT)
-		set_bit(FLAG_IS_OUT, flagsp);
-	else if (flags & GPIO_V2_LINE_FLAG_INPUT)
-		clear_bit(FLAG_IS_OUT, flagsp);
-
 	assign_bit(FLAG_EDGE_RISING, flagsp,
 		   flags & GPIO_V2_LINE_FLAG_EDGE_RISING);
 	assign_bit(FLAG_EDGE_FALLING, flagsp,
@@ -1703,9 +1704,6 @@ static ssize_t linereq_read_unlocked(struct file *file, char __user *buf,
 	ssize_t bytes_read = 0;
 	int ret;
 
-	if (!lr->gdev->chip)
-		return -ENODEV;
-
 	if (count < sizeof(le))
 		return -EINVAL;
 
@@ -1723,10 +1721,15 @@ static ssize_t linereq_read_unlocked(struct file *file, char __user *buf,
 			}
 
 			ret = wait_event_interruptible_locked(lr->wait,
-					!kfifo_is_empty(&lr->events));
+					!kfifo_is_empty(&lr->events) ||
+					!READ_ONCE(lr->gdev->chip));
 			if (ret) {
 				spin_unlock(&lr->wait.lock);
 				return ret;
+			}
+			if (kfifo_is_empty(&lr->events)) {
+				spin_unlock(&lr->wait.lock);
+				return -ENODEV;
 			}
 		}
 
@@ -2061,9 +2064,6 @@ static ssize_t lineevent_read_unlocked(struct file *file, char __user *buf,
 	ssize_t ge_size;
 	int ret;
 
-	if (!le->gdev->chip)
-		return -ENODEV;
-
 	/*
 	 * When compatible system call is being used the struct gpioevent_data,
 	 * in case of at least ia32, has different size due to the alignment
@@ -2094,10 +2094,15 @@ static ssize_t lineevent_read_unlocked(struct file *file, char __user *buf,
 			}
 
 			ret = wait_event_interruptible_locked(le->wait,
-					!kfifo_is_empty(&le->events));
+					!kfifo_is_empty(&le->events) ||
+					!READ_ONCE(le->gdev->chip));
 			if (ret) {
 				spin_unlock(&le->wait.lock);
 				return ret;
+			}
+			if (kfifo_is_empty(&le->events)) {
+				spin_unlock(&le->wait.lock);
+				return -ENODEV;
 			}
 		}
 
@@ -2233,6 +2238,8 @@ static irqreturn_t lineevent_irq_thread(int irq, void *p)
 	    && le->eflags & GPIOEVENT_REQUEST_FALLING_EDGE) {
 		int level = gpiod_get_value_cansleep(le->desc);
 
+		if (level < 0)
+			return IRQ_HANDLED;
 		if (level)
 			/* Emit low-to-high event */
 			ge.id = GPIOEVENT_EVENT_RISING_EDGE;
@@ -2806,9 +2813,6 @@ static ssize_t lineinfo_watch_read_unlocked(struct file *file, char __user *buf,
 	int ret;
 	size_t event_size;
 
-	if (!cdev->gdev->chip)
-		return -ENODEV;
-
 #ifndef CONFIG_GPIO_CDEV_V1
 	event_size = sizeof(struct gpio_v2_line_info_changed);
 	if (count < event_size)
@@ -2829,10 +2833,15 @@ static ssize_t lineinfo_watch_read_unlocked(struct file *file, char __user *buf,
 			}
 
 			ret = wait_event_interruptible_locked(cdev->wait,
-					!kfifo_is_empty(&cdev->events));
+					!kfifo_is_empty(&cdev->events) ||
+					!READ_ONCE(cdev->gdev->chip));
 			if (ret) {
 				spin_unlock(&cdev->wait.lock);
 				return ret;
+			}
+			if (kfifo_is_empty(&cdev->events)) {
+				spin_unlock(&cdev->wait.lock);
+				return -ENODEV;
 			}
 		}
 #ifdef CONFIG_GPIO_CDEV_V1

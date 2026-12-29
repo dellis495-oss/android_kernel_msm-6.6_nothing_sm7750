@@ -348,6 +348,12 @@ struct fuse_page_desc {
 	unsigned int offset;
 };
 
+/** FUSE folio descriptor */
+struct fuse_folio_desc {
+	unsigned int length;
+	unsigned int offset;
+};
+
 struct fuse_args {
 	uint64_t nodeid;
 	uint32_t opcode;
@@ -376,9 +382,19 @@ struct fuse_args {
 
 struct fuse_args_pages {
 	struct fuse_args args;
-	struct page **pages;
-	struct fuse_page_desc *descs;
-	unsigned int num_pages;
+	union {
+		struct {
+			struct page **pages;
+			struct fuse_page_desc *descs;
+			unsigned int num_pages;
+		};
+		struct {
+			struct folio **folios;
+			struct fuse_folio_desc *folio_descs;
+			unsigned int num_folios;
+		};
+	};
+	bool uses_folios;
 };
 
 #define FUSE_ARGS(args) struct fuse_args args = {}
@@ -2134,6 +2150,24 @@ static inline int fuse_bpf_run(struct bpf_prog *prog, struct fuse_bpf_args *fba)
 									\
 	fer;								\
 })
+
+static inline bool fuse_bpf_backing_allowed(const struct fuse_conn *fc)
+{
+	/*
+	 * Gate FUSE-BPF lookup backing without requiring a new mount option,
+	 * because shipped MediaProvider mounts omit root_dir=. AppFuse mounts
+	 * with default_permissions and negotiates minor <= 15 in system_server,
+	 * whereas MediaProvider omits default_permissions and negotiates >= 31.
+	 */
+	return fc && !fc->default_permissions && fc->minor >= 31;
+}
+
+#else /* CONFIG_FUSE_BPF */
+
+static inline bool fuse_bpf_backing_allowed(const struct fuse_conn *fc)
+{
+	return false;
+}
 
 #endif /* CONFIG_FUSE_BPF */
 
