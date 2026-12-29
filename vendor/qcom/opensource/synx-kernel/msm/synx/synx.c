@@ -172,7 +172,7 @@ static int synx_native_check_bind(struct synx_client *client,
 		return -SYNX_NOENT;
 
 	rc = synx_util_init_handle(client, entry->synx_obj,
-			&h_synx, entry);
+			&h_synx, entry, NULL);
 	if (rc != SYNX_SUCCESS) {
 		dprintk(SYNX_ERR,
 			"[sess :%llu] new handle init failed\n",
@@ -228,7 +228,7 @@ static int synx_native_create_core(struct synx_client *client,
 	}
 
 	rc = synx_util_init_handle(client, synx_obj,
-			params->h_synx, map_entry);
+			params->h_synx, map_entry, NULL);
 	if (rc < 0) {
 		dprintk(SYNX_ERR,
 			"[sess :%llu] unable to init new handle\n",
@@ -1214,6 +1214,7 @@ int synx_internal_merge(struct synx_session *session,
 	struct synx_map_entry *map_entry;
 	struct synx_coredata *synx_obj, *synx_obj_child;
 	struct synx_handle_coredata *synx_data_child;
+	struct synx_handle_coredata *synx_data_merged = NULL;
 
 	if (IS_ERR_OR_NULL(session) || IS_ERR_OR_NULL(params))
 		return -SYNX_INVALID;
@@ -1275,7 +1276,8 @@ int synx_internal_merge(struct synx_session *session,
 		goto clean_up;
 
 	rc = synx_util_init_handle(client, synx_obj,
-			params->h_merged_obj, map_entry);
+			params->h_merged_obj, map_entry,
+			&synx_data_merged);
 	if (rc) {
 		dprintk(SYNX_ERR,
 			"[sess :%llu] unable to init merge handle %u\n",
@@ -1347,10 +1349,14 @@ int synx_internal_merge(struct synx_session *session,
 		synx_obj->fence);
 	kfree(h_child_list);
 	kfree(h_child_idx_list);
+	if (synx_data_merged)
+		synx_util_release_handle(synx_data_merged);
 	synx_put_client(client);
 	return SYNX_SUCCESS;
 clear:
 	synx_native_release_core(client, (*params->h_merged_obj));
+	if (synx_data_merged)
+		synx_util_release_handle(synx_data_merged);
 	synx_put_client(client);
 	return rc;
 
@@ -1779,7 +1785,7 @@ static int synx_native_import_handle(struct synx_client *client,
 	*params->new_h_synx = h_synx;
 
 	rc = synx_util_init_handle(client, map_entry->synx_obj,
-		params->new_h_synx, map_entry);
+		params->new_h_synx, map_entry, NULL);
 	if (rc != SYNX_SUCCESS) {
 		dprintk(SYNX_ERR,
 			"[sess :%llu] init of imported handle %u failed=%d\n",
@@ -1967,7 +1973,7 @@ retry:
 
 				rc = synx_util_init_handle(client,
 						map_entry->synx_obj,
-						params->new_h_synx, map_entry);
+						params->new_h_synx, map_entry, NULL);
 
 				dprintk(SYNX_DBG, "mapped fence %pK to handle %u\n",
 					params->fence, *params->new_h_synx);
@@ -2015,10 +2021,12 @@ retry:
 		}
 
 		rc = synx_util_init_handle(client, map_entry->synx_obj,
-			params->new_h_synx, map_entry);
+			params->new_h_synx, map_entry, NULL);
 
 		dprintk(SYNX_DBG, "mapped fence %pK to existing handle %u\n",
 			params->fence, *params->new_h_synx);
+
+		return rc;
 	}
 
 	if (test_bit(SYNX_HW_FENCE_FLAG_ENABLED_BIT,
