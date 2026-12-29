@@ -6274,7 +6274,7 @@ static int cam_ife_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 		acquire_hw_info->num_inputs, CAM_MAX_ACQ_RES,
 		ife_ctx->ctx_index);
 		rc = -EINVAL;
-		goto free_unique_tbl;
+		goto free_ctx;
 	}
 
 	in_port = CAM_MEM_ZALLOC_ARRAY(acquire_hw_info->num_inputs,
