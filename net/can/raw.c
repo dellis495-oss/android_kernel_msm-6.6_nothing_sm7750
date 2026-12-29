@@ -622,7 +622,7 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 		 */
 		dev = ro->dev;
 		if (ro->bound && dev &&
-		    READ_ONCE(dev->reg_state) != NETREG_REGISTERED) {
+		    dev->reg_state != NETREG_REGISTERED) {
 			if (count > 1)
 				kfree(filter);
 			err = -ENODEV;
@@ -680,7 +680,7 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 		/* lockless shortcut, see CAN_RAW_FILTER */
 		dev = ro->dev;
 		if (ro->bound && dev &&
-		    READ_ONCE(dev->reg_state) != NETREG_REGISTERED) {
+		    dev->reg_state != NETREG_REGISTERED) {
 			err = -ENODEV;
 			goto out_err;
 		}

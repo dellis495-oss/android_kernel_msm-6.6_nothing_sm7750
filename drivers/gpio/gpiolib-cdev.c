@@ -94,13 +94,13 @@ static ssize_t call_read_locked(struct file *file, char __user *buf,
 				size_t count, loff_t *f_ps,
 				struct gpio_device *gdev, read_fn func)
 {
-	/* Holding SRCU while waiting for events would stall gpiochip_remove(). */
-	scoped_guard(srcu, &gdev->srcu) {
-		if (!READ_ONCE(gdev->chip))
-			return -ENODEV;
-	}
+	ssize_t ret;
 
-	return func(file, buf, count, f_ps);
+	down_read(&gdev->sem);
+	ret = func(file, buf, count, f_ps);
+	up_read(&gdev->sem);
+
+	return ret;
 }
 
 /*
@@ -1704,6 +1704,9 @@ static ssize_t linereq_read_unlocked(struct file *file, char __user *buf,
 	ssize_t bytes_read = 0;
 	int ret;
 
+	if (!lr->gdev->chip)
+		return -ENODEV;
+
 	if (count < sizeof(le))
 		return -EINVAL;
 
@@ -1721,15 +1724,10 @@ static ssize_t linereq_read_unlocked(struct file *file, char __user *buf,
 			}
 
 			ret = wait_event_interruptible_locked(lr->wait,
-					!kfifo_is_empty(&lr->events) ||
-					!READ_ONCE(lr->gdev->chip));
+					!kfifo_is_empty(&lr->events));
 			if (ret) {
 				spin_unlock(&lr->wait.lock);
 				return ret;
-			}
-			if (kfifo_is_empty(&lr->events)) {
-				spin_unlock(&lr->wait.lock);
-				return -ENODEV;
 			}
 		}
 
@@ -2064,6 +2062,9 @@ static ssize_t lineevent_read_unlocked(struct file *file, char __user *buf,
 	ssize_t ge_size;
 	int ret;
 
+	if (!le->gdev->chip)
+		return -ENODEV;
+
 	/*
 	 * When compatible system call is being used the struct gpioevent_data,
 	 * in case of at least ia32, has different size due to the alignment
@@ -2094,15 +2095,10 @@ static ssize_t lineevent_read_unlocked(struct file *file, char __user *buf,
 			}
 
 			ret = wait_event_interruptible_locked(le->wait,
-					!kfifo_is_empty(&le->events) ||
-					!READ_ONCE(le->gdev->chip));
+					!kfifo_is_empty(&le->events));
 			if (ret) {
 				spin_unlock(&le->wait.lock);
 				return ret;
-			}
-			if (kfifo_is_empty(&le->events)) {
-				spin_unlock(&le->wait.lock);
-				return -ENODEV;
 			}
 		}
 
@@ -2813,6 +2809,9 @@ static ssize_t lineinfo_watch_read_unlocked(struct file *file, char __user *buf,
 	int ret;
 	size_t event_size;
 
+	if (!cdev->gdev->chip)
+		return -ENODEV;
+
 #ifndef CONFIG_GPIO_CDEV_V1
 	event_size = sizeof(struct gpio_v2_line_info_changed);
 	if (count < event_size)
@@ -2833,15 +2832,10 @@ static ssize_t lineinfo_watch_read_unlocked(struct file *file, char __user *buf,
 			}
 
 			ret = wait_event_interruptible_locked(cdev->wait,
-					!kfifo_is_empty(&cdev->events) ||
-					!READ_ONCE(cdev->gdev->chip));
+					!kfifo_is_empty(&cdev->events));
 			if (ret) {
 				spin_unlock(&cdev->wait.lock);
 				return ret;
-			}
-			if (kfifo_is_empty(&cdev->events)) {
-				spin_unlock(&cdev->wait.lock);
-				return -ENODEV;
 			}
 		}
 #ifdef CONFIG_GPIO_CDEV_V1
