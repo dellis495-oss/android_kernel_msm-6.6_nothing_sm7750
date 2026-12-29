@@ -1048,6 +1048,10 @@ struct adreno_gpudev {
 	 * @release_cp_semaphore: Release CP semaphore
 	 */
 	void (*release_cp_semaphore)(struct adreno_device *adreno_dev);
+	/**
+	 * @get_speed_bin: Return the GPU speed bin
+	 */
+	int (*get_speed_bin)(struct adreno_device *adreno_dev);
 };
 
 /**
@@ -1804,7 +1808,7 @@ static inline void adreno_perfcntr_active_oob_put(
 static inline int adreno_wait_for_halt_ack(struct kgsl_device *device,
 	int ack_reg, unsigned int mask)
 {
-	u32 val;
+	u32 val = 0;
 	int ret = kgsl_regmap_read_poll_timeout(&device->regmap, ack_reg,
 		val, (val & mask) == mask, 100, 100 * 1000);
 
