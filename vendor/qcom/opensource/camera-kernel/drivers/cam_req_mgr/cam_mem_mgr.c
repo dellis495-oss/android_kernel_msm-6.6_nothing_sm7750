@@ -574,7 +574,8 @@ static void cam_mem_trace_query_mass_mem(void)
 	unsigned long flags;
 	struct cam_mem_trace_header *trace_header;
 	struct cam_mem_trace_record_page *page_header;
-	char buf[RECORD_PAGE_SIZE];
+	/* Too big for the stack. Only used under g_trace.lock. */
+	static char buf[RECORD_PAGE_SIZE + 1];
 	char *buf_ptr;
 
 	now = ktime_get();
@@ -613,15 +614,17 @@ static void cam_mem_trace_query_mass_mem(void)
 static ssize_t cam_mem_trace_read(struct file *file,
 	char __user *ubuf, size_t size, loff_t *ppos)
 {
-	int count = 0, offset;
-	char display_buf[2048] = {'\0'};
+	ssize_t count;
+	char *display_buf;
 
-	offset = scnprintf(display_buf, 2048, "\nHeap mem trace is %s\n\n",
-		mem_trace_en ? "enabled" : "disabled");
-	strlcat(display_buf, MEM_TRACE_USAGE_STRING, 2048 - offset);
+	display_buf = kasprintf(GFP_KERNEL, "\nHeap mem trace is %s\n\n%s",
+		mem_trace_en ? "enabled" : "disabled", MEM_TRACE_USAGE_STRING);
+	if (!display_buf)
+		return -ENOMEM;
 
 	count = simple_read_from_buffer(ubuf, size, ppos,
 		display_buf, strlen(display_buf));
+	kfree(display_buf);
 
 	return count;
 }
@@ -633,7 +636,7 @@ static ssize_t cam_mem_trace_write(struct file *file,
 	char *buf_ptr, *token;
 	uint32_t cmd, param = 0;
 
-	if (copy_from_user(buf, ubuf, sizeof(buf)))
+	if (copy_from_user(buf, ubuf, min(size, sizeof(buf) - 1)))
 		return -EFAULT;
 
 	buf_ptr = buf;
