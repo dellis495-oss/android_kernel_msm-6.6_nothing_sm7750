@@ -88,7 +88,7 @@
 #define CNSS_CAL_START_PROBE_WAIT_MS	500
 #define CNSS_TIME_SYNC_PERIOD_INVALID	0xFFFFFFFF
 #define CPUMASK_ARRAY_SIZE		2
-#define MAX_SYSFS_USER_COMMAND_SIZE_LENGTH (5)
+#define MAX_SYSFS_USER_COMMAND_SIZE_LENGTH 5
 #define XDUMP_TIMEOUT_MS	20000
 #define NOM_VOLTAGE			0x37A /* 890mV */
 #define SVS_VOLTAGE			0x258 /* 600mV */
@@ -1356,7 +1356,7 @@ static int cnss_cal_db_mem_update(struct cnss_plat_data *plat_priv,
 			return ret;
 		}
 	}
-	if (!plat_priv->cal_mem->va) {
+	if (!plat_priv->cal_mem || !plat_priv->cal_mem->va) {
 		cnss_pr_err("CAL DB Memory not setup for FW\n");
 		return -EINVAL;
 	}
@@ -1391,6 +1391,11 @@ static int cnss_cal_db_mem_update(struct cnss_plat_data *plat_priv,
 
 static int cnss_cal_mem_upload_to_file(struct cnss_plat_data *plat_priv)
 {
+	if (!plat_priv->cal_mem) {
+		cnss_pr_err("CAL DB Memory not setup for FW\n");
+		return -EINVAL;
+	}
+
 	if (plat_priv->cal_file_size > plat_priv->cal_mem->size) {
 		cnss_pr_err("Cal file size is larger than Cal DB Mem size\n");
 		return -EINVAL;
@@ -1402,6 +1407,11 @@ static int cnss_cal_mem_upload_to_file(struct cnss_plat_data *plat_priv)
 static int cnss_cal_file_download_to_mem(struct cnss_plat_data *plat_priv,
 					 u32 *cal_file_size)
 {
+	if (!plat_priv->cal_mem) {
+		cnss_pr_err("CAL DB Memory not setup for FW\n");
+		return -EINVAL;
+	}
+
 	/* To download pass the total size of cal DB mem allocated.
 	 * After cal file is download to mem, its size is updated in
 	 * return pointer
@@ -6080,7 +6090,7 @@ static ssize_t tme_opt_file_download_store(struct device *dev,
 					const char *buf, size_t count)
 {
 	struct cnss_plat_data *plat_priv = dev_get_drvdata(dev);
-	char cmd[MAX_SYSFS_USER_COMMAND_SIZE_LENGTH];
+	char cmd[MAX_SYSFS_USER_COMMAND_SIZE_LENGTH + 1];
 
 	if (count > MAX_SYSFS_USER_COMMAND_SIZE_LENGTH) {
 		cnss_pr_err("Cmd length is larger than %zu bytes, count: %zu ",
@@ -6088,7 +6098,7 @@ static ssize_t tme_opt_file_download_store(struct device *dev,
 
 		return -EINVAL;
 	}
-	if (sscanf(buf, "%s", cmd) != 1)
+	if (sscanf(buf, "%" __stringify(MAX_SYSFS_USER_COMMAND_SIZE_LENGTH) "s", cmd) != 1)
 		return -EINVAL;
 
 	if (!test_bit(CNSS_FW_READY, &plat_priv->driver_state)) {
