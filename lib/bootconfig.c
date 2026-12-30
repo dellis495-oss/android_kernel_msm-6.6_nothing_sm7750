@@ -968,8 +968,16 @@ static int __init xbc_parse_tree(void)
 	if (!ret) {
 		while (p < xbc_data + xbc_data_size - 1 && *p == '\0')
 			p++;
+		/*
+		 * The FroggerPro bootloader can leave stale bytes behind the
+		 * parameters it adds. Failing here would drop every
+		 * androidboot.* parameter and Android could not start, so
+		 * ignore them like kernels before 6.6.167 did.
+		 */
 		if (p < xbc_data + xbc_data_size - 1)
-			ret = xbc_parse_error("Unexpected data after null character", p);
+			pr_warn("bootconfig: ignoring %d bytes after null character at %d\n",
+				(int)(xbc_data + xbc_data_size - 1 - p),
+				(int)(p - xbc_data));
 	}
 
 	return ret;
